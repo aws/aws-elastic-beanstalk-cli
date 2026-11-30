@@ -1,6 +1,11 @@
 Changelog
 =========
 --------------------
+3.27.8 (2026-12-02)
+--------------------
+- Run the browser subprocess for ``eb console``, ``eb open`` and ``eb local open`` in isolated mode without a shell
+
+--------------------
 3.27.7 (2026-11-12)
 --------------------
 - Escape values in PowerShell that ``eb migrate --remote`` runs on the source server
