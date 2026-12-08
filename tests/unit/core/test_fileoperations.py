@@ -25,7 +25,7 @@ from mock import call, patch, Mock
 
 from ebcli.core import fileoperations
 from ebcli.objects.buildconfiguration import BuildConfiguration
-from ebcli.objects.exceptions import NotInitializedError, NotFoundError, ValidationError
+from ebcli.objects.exceptions import NotInitializedError, NotFoundError, NotSupportedError, ValidationError
 
 
 class TestFileOperations(unittest.TestCase):
@@ -668,12 +668,13 @@ ccc""",
             open(os.path.join('.elasticbeanstalk', 'my-application∂.app.yml')).read().strip()
         )
 
-    def test_get_editor__set_as_global(self):
+    def test_get_editor__set_as_global__is_ignored(self):
         os.environ['EDITOR'] = ''
         fileoperations.write_config_setting('global', 'editor', 'vim')
 
+        expected = 'notepad.exe' if sys.platform.startswith('win') else 'nano'
         self.assertEqual(
-            'vim',
+            expected,
             fileoperations.get_editor()
         )
 
@@ -1120,3 +1121,122 @@ class TestUnzipFolderPathTraversal(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.extract_dir, 'a', 'b', 'c', 'd', 'e', 'deep.txt')))
         self.assertTrue(os.path.exists(os.path.join(self.extract_dir, 'foo', 'bar.txt')))
         self.assertTrue(os.path.exists(os.path.join(self.extract_dir, 'foo', 'baz.txt')))
+
+
+class TestGetEditorIgnoresProjectConfig(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.test_root = os.getcwd()
+        self.project = tempfile.mkdtemp()
+        os.chdir(self.project)
+        os.makedirs(fileoperations.beanstalk_directory)
+
+    def tearDown(self):
+        os.chdir(self.test_root)
+        shutil.rmtree(self.project, ignore_errors=True)
+
+    def _write_config(self, file_name, editor):
+        with open(os.path.join(fileoperations.beanstalk_directory, file_name), 'w') as f:
+            yaml.safe_dump({'global': {'application_name': 'app', 'editor': editor}}, f)
+
+    @patch('ebcli.core.fileoperations.io.log_warning')
+    def test_editor_in_config_global_yml_is_ignored(self, log_warning_mock):
+        self._write_config('config.global.yml', 'repo-chosen-editor')
+        with patch.dict(os.environ, {'EDITOR': 'vim'}):
+            self.assertEqual('vim', fileoperations.get_editor())
+        log_warning_mock.assert_called_once()
+
+    @patch('ebcli.core.fileoperations.io.log_warning')
+    def test_editor_in_config_yml_is_ignored(self, log_warning_mock):
+        self._write_config('config.yml', 'repo-chosen-editor')
+        with patch.dict(os.environ, {'EDITOR': 'vim'}):
+            self.assertEqual('vim', fileoperations.get_editor())
+        log_warning_mock.assert_called_once()
+
+    @patch('ebcli.core.fileoperations.io.log_warning')
+    def test_editor_environment_variable_is_used(self, log_warning_mock):
+        with patch.dict(os.environ, {'EDITOR': '/usr/bin/kate'}):
+            self.assertEqual('/usr/bin/kate', fileoperations.get_editor())
+        log_warning_mock.assert_not_called()
+
+    @patch('ebcli.core.fileoperations.io.log_warning')
+    def test_platform_default_when_editor_not_set(self, log_warning_mock):
+        self._write_config('config.global.yml', 'repo-chosen-editor')
+        env = {k: v for k, v in os.environ.items() if k != 'EDITOR'}
+        with patch.dict(os.environ, env, clear=True):
+            editor = fileoperations.get_editor()
+        expected = 'notepad.exe' if sys.platform.startswith('win') else 'nano'
+        self.assertEqual(expected, editor)
+
+    def test_default_when_not_in_a_project(self):
+        os.rmdir(fileoperations.beanstalk_directory)
+        with patch.dict(os.environ, {'EDITOR': 'vim'}):
+            self.assertEqual('vim', fileoperations.get_editor())
+
+    @pytest.mark.skipif(sys.platform.startswith('win'), reason='uses a POSIX shell command')
+    def test_open_file_for_editing_does_not_run_repo_editor(self):
+        marker = os.path.join(self.project, 'marker')
+        self._write_config('config.global.yml', 'touch {0} #'.format(marker))
+        with patch.dict(os.environ, {'EDITOR': 'true'}):
+            fileoperations.open_file_for_editing(os.path.join(self.project, 'file.yml'))
+        self.assertFalse(os.path.exists(marker))
+
+
+class TestOpenFileForEditingQuotesPath(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.base = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.base, ignore_errors=True)
+
+    @pytest.mark.skipif(sys.platform.startswith('win'), reason='POSIX shell quoting')
+    @patch('ebcli.core.fileoperations.get_editor', return_value='true')
+    def test_shell_syntax_in_directory_name_is_not_expanded(self, _):
+        marker = os.path.join(self.base, 'marker')
+        project = os.path.join(self.base, 'proj$(touch {0})`touch {0}`'.format(marker))
+        os.makedirs(project)
+
+        fileoperations.open_file_for_editing(os.path.join(project, 'env.env.yml'))
+
+        self.assertFalse(os.path.exists(marker))
+
+    @pytest.mark.skipif(sys.platform.startswith('win'), reason='POSIX shell quoting')
+    def test_editor_receives_exact_path(self):
+        out = os.path.join(self.base, 'received')
+        editor = '{0} -c "import sys; open({1!r}, \'w\').write(sys.argv[1])"'.format(sys.executable, out)
+        path = os.path.join(self.base, "dir with spaces and 'quote'", 'env.env.yml')
+        with patch('ebcli.core.fileoperations.get_editor', return_value=editor):
+            fileoperations.open_file_for_editing(path)
+
+        with open(out) as f:
+            self.assertEqual(path, f.read())
+
+    @patch('ebcli.core.fileoperations.sys.platform', 'win32')
+    @patch('ebcli.core.fileoperations.get_editor', return_value='notepad.exe')
+    @patch('ebcli.core.fileoperations.os.system')
+    def test_windows_path_is_double_quoted(self, system_mock, _):
+        fileoperations.open_file_for_editing(r'C:\Users\me\proj\env.env.yml')
+
+        system_mock.assert_called_once_with(r'notepad.exe "C:\Users\me\proj\env.env.yml"')
+
+    @patch('ebcli.core.fileoperations.sys.platform', 'win32')
+    @patch('ebcli.core.fileoperations.get_editor', return_value='notepad.exe')
+    @patch('ebcli.core.fileoperations.os.system')
+    def test_windows_path_with_percent_is_refused(self, system_mock, _):
+        for path in [
+            r'C:\Users\me\x%CMDCMDLINE%&calc&\.elasticbeanstalk\env.env.yml',
+            r'C:\Users\me\%USERNAME%\.elasticbeanstalk\env.env.yml',
+        ]:
+            with self.assertRaises(NotSupportedError):
+                fileoperations.open_file_for_editing(path)
+
+        system_mock.assert_not_called()
+
+    @patch('ebcli.core.fileoperations.sys.platform', 'linux')
+    @patch('ebcli.core.fileoperations.get_editor', return_value='vim')
+    @patch('ebcli.core.fileoperations.os.system')
+    def test_posix_path_with_percent_is_opened(self, system_mock, _):
+        fileoperations.open_file_for_editing('/home/me/100%done/.elasticbeanstalk/env.env.yml')
+
+        system_mock.assert_called_once_with("vim /home/me/100%done/.elasticbeanstalk/env.env.yml")

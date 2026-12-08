@@ -1,6 +1,12 @@
 Changelog
 =========
 --------------------
+3.27.9 (2026-12-08)
+--------------------
+- ``eb config`` and ``eb appversion lifecycle`` no longer read the ``editor`` setting from ``.elasticbeanstalk`` configuration; set the ``EDITOR`` environment variable to choose an editor
+- Quote the file path passed to the editor so the shell does not expand it
+
+--------------------
 3.27.8 (2026-12-02)
 --------------------
 - Run the browser subprocess for ``eb console``, ``eb open`` and ``eb local open`` in isolated mode without a shell
