@@ -15,6 +15,7 @@ import codecs
 import glob
 import json
 import os
+import shlex
 import shutil
 import stat
 import sys
@@ -41,6 +42,7 @@ from ebcli.objects.exceptions import (
     NotInitializedError,
     InvalidSyntaxError,
     NotFoundError,
+    NotSupportedError,
     ValidationError
 )
 from ebcli.core.ebglobals import Constants
@@ -525,9 +527,15 @@ def delete_env_file(env_name):
 
 
 def get_editor():
-    editor = get_config_setting('global', 'editor')
-    if not editor:
-        editor = os.getenv('EDITOR')
+    # The editor command is run through the shell, so it must come from the
+    # user's environment, not from .elasticbeanstalk config files that can be
+    # committed to a repository.
+    if get_config_setting('global', 'editor', default=None):
+        io.log_warning(
+            'Ignoring the "editor" setting in .elasticbeanstalk configuration. '
+            'Set the EDITOR environment variable to choose an editor.'
+        )
+    editor = os.getenv('EDITOR')
     if not editor:
         platform = sys.platform
         windows = platform.startswith('win')
@@ -929,7 +937,19 @@ def get_platform_from_env_yaml():
 
 
 def open_file_for_editing(file_location):
-    file_location = '"{0}"'.format(file_location)
+    if sys.platform.startswith('win'):
+        # cmd.exe expands %VAR% even inside double quotes, so a directory
+        # name such as %CMDCMDLINE% could end the quoting and run a command.
+        if '%' in file_location:
+            raise NotSupportedError(
+                'EB CLI cannot open {0} in an editor because the path contains "%". '
+                'Rename or move the directory and try again.'.format(file_location)
+            )
+        file_location = '"{0}"'.format(file_location)
+    else:
+        # Single-quote the path so the shell does not expand $(...) or
+        # backticks in directory names.
+        file_location = shlex.quote(file_location)
     editor = get_editor()
     try:
         os.system(editor + ' ' + file_location)
