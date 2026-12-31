@@ -66,7 +66,7 @@ class NotAuthorizedInRegionError(EBCLIException):
 
 
 class InvalidPlatformVersionError(EBCLIException):
-    """
+    r"""
     The provided version does not match '\d+\.\d+\.\d+'
     """
     pass

@@ -1693,7 +1693,7 @@ def get_windows_server_version():
 def get_windows_server_version_remote(c):
     ps_command = '''
     function Get-WindowsServerVersion {
-        $registryPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+        $registryPath = "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
         $valueName = "ProductName"
 
         try {
@@ -2424,7 +2424,7 @@ def do_ms_deploy_sync_application_remote(
     try {{
         # Get MSDeploy path
         $programFiles = $env:ProgramFiles
-        $msdeployExe = Join-Path $programFiles "IIS\Microsoft Web Deploy V3\msdeploy.exe"
+        $msdeployExe = Join-Path $programFiles "IIS\\Microsoft Web Deploy V3\\msdeploy.exe"
 
         if (-not (Test-Path $msdeployExe)) {{
             throw "Could not find MSDeploy.exe at: $msdeployExe"
